@@ -58,7 +58,8 @@
       g.stops.push(s);
     });
     list.innerHTML = groups.map((g) => `<h3>${esc(g.name)}</h3><ol class="tour-links">${g.stops.map((s) =>
-      `<li><a href="#code/${s.id}" data-stop="${s.id}">${s.step ? `<span class="tour-step">${s.step}</span>` : ''}${esc(s.title)}</a></li>`).join('')}</ol>`).join('');
+      `<li><a href="#code/${s.id}" data-stop="${s.id}">${s.step ? `<span class="tour-step">${s.step}</span>` : ''}<span class="tour-title">${esc(s.title)}</span><span class="place-dots">${placeDots(s)}</span></a></li>`).join('')}</ol>`).join('')
+      + `<div class="place-legend">${Object.entries(PLACES).map(([k, v]) => `<span><span class="place-dot where-${k}"></span>${v}</span>`).join('')}</div>`;
   }
 
   function excerptHtml(e) {
@@ -68,10 +69,21 @@
     const lines = e.code.map((l, i) =>
       `<span class="ln${hl.has(i) ? ' hl' : ''}" data-n="${e.firstLine + i}">${paint(l, e.language) || ' '}</span>`).join('');
     return `<figure class="excerpt">
-      <figcaption><span class="file" title="${esc(e.file)}">${esc(name)}</span>
-        <span class="muted small">lines ${e.firstLine}–${last} · ${esc(e.file.replace(/\/[^/]+$/, '/'))}</span></figcaption>
-      <pre class="code"><code>${lines}</code></pre></figure>`;
+      <div class="where where-${e.runsIn}">
+        <span class="where-place">${PLACES[e.runsIn]}</span>
+        <span class="where-component">${esc(e.component)}</span>
+        <span class="where-detail">in the diagram: <b>${esc(e.partOf)}</b></span>
+        <span class="where-detail">runs: <b>${esc(e.when)}</b></span>
+      </div>
+      <pre class="code"><code>${lines}</code></pre>
+      <figcaption class="muted small"><span title="${esc(e.file)}">${esc(e.file)}</span> · lines ${e.firstLine}–${last}</figcaption>
+    </figure>`;
   }
+
+  /** Where each excerpt executes. Matches runsIn in code-tour.json. */
+  const PLACES = { app: 'Spring Boot app · JVM', redis: 'Inside Redis · Lua', browser: 'Your browser · JS', test: 'JUnit test' };
+  const placeDots = (s) => [...new Set(s.excerpts.map((e) => e.runsIn))]
+    .map((p) => `<span class="place-dot where-${p}" title="${PLACES[p]}"></span>`).join('');
 
   function render(id) {
     const i = Math.max(0, stops.findIndex((s) => s.id === id));

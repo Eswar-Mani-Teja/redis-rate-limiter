@@ -23,8 +23,17 @@ public class CodeTour {
                     List<SegmentSpec> segments, List<String> points) {
     }
 
-    record SegmentSpec(String file, String anchor, int lines, List<Integer> highlight) {
+    /**
+     * @param component the class or script this excerpt comes from
+     * @param partOf    which box or arrow of the System design diagram it implements
+     * @param runsIn    where the code executes: app (the JVM), redis (inside Redis), browser, or test
+     * @param when      how often it runs, e.g. "every request"
+     */
+    record SegmentSpec(String file, String component, String partOf, String runsIn, String when,
+                       String anchor, int lines, List<Integer> highlight) {
     }
+
+    static final java.util.Set<String> PLACES = java.util.Set.of("app", "redis", "browser", "test");
 
     /** What the dashboard receives: real code with real line numbers. */
     public record Stop(String id, String group, Integer step, String title, String sayIt,
@@ -32,7 +41,8 @@ public class CodeTour {
     }
 
     /** @param firstLine 1-based line number of {@code code.get(0)} in {@code file} */
-    public record Excerpt(String file, String language, int firstLine, List<String> code, List<Integer> highlight) {
+    public record Excerpt(String file, String component, String partOf, String runsIn, String when,
+                          String language, int firstLine, List<String> code, List<Integer> highlight) {
     }
 
     private final List<Stop> stops;
@@ -77,7 +87,12 @@ public class CodeTour {
         if (end - at < seg.lines() || highlight.stream().anyMatch(h -> h < 0 || h >= code.size())) {
             throw new IllegalStateException("Code tour excerpt runs past the end of " + seg.file() + ": " + seg.anchor());
         }
-        return new Excerpt(seg.file(), language(seg.file()), at + 1, code, highlight);
+        if (seg.component() == null || seg.partOf() == null || seg.when() == null || !PLACES.contains(seg.runsIn())) {
+            throw new IllegalStateException("Code tour excerpt needs component, partOf, when and runsIn "
+                    + PLACES + ": " + seg.file() + " / " + seg.anchor());
+        }
+        return new Excerpt(seg.file(), seg.component(), seg.partOf(), seg.runsIn(), seg.when(),
+                language(seg.file()), at + 1, code, highlight);
     }
 
     /** Source paths map to the classpath: resources as they are, Java sources under {@code code/} (see pom.xml). */

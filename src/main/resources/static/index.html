@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rate Limiter Lab — Redis</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect x=%223%22 y=%2218%22 width=%225%22 height=%2210%22 rx=%221.5%22 fill=%22%23257de0%22/%3E%3Crect x=%2210.5%22 y=%2212%22 width=%225%22 height=%2216%22 rx=%221.5%22 fill=%22%23257de0%22/%3E%3Crect x=%2218%22 y=%226%22 width=%225%22 height=%2222%22 rx=%221.5%22 fill=%22%23257de0%22/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="dashboard.css?v=6">
+  <link rel="stylesheet" href="dashboard.css?v=7">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script>
     // Surface any script failure on the page instead of leaving the dashboard stuck on "Connecting…".
@@ -203,12 +203,12 @@
           <!-- step labels -->
           <g class="flow-step" data-tour="filter"><circle cx="220" cy="172" r="10"/><text x="220" y="176">1</text></g>
           <text class="flow-edge-label" x="220" y="216">HTTP GET</text>
-          <g class="flow-step" data-tour="lua"><circle cx="495" cy="172" r="10"/><text x="495" y="176">2</text></g>
+          <g class="flow-step" data-tour="redis-call"><circle cx="495" cy="172" r="10"/><text x="495" y="176">2</text></g>
           <text class="flow-edge-label" x="495" y="216">EVALSHA</text>
-          <g class="flow-step" data-tour="response"><circle cx="842" cy="128" r="10"/><text x="842" y="132">3</text></g>
-          <g class="flow-step" data-tour="response"><circle cx="842" cy="262" r="10"/><text x="842" y="266">3</text></g>
-          <g class="flow-step" data-tour="metrics"><circle cx="355" cy="318" r="10"/><text x="355" y="322">4</text></g>
-          <g class="flow-step" data-tour="metrics"><circle cx="840" cy="415" r="10"/><text x="840" y="419">5</text></g>
+          <g class="flow-step" data-tour="response"><circle cx="842" cy="128" r="10"/><text x="842" y="132">4</text></g>
+          <g class="flow-step" data-tour="response"><circle cx="842" cy="262" r="10"/><text x="842" y="266">4</text></g>
+          <g class="flow-step" data-tour="counted"><circle cx="355" cy="318" r="10"/><text x="355" y="322">5</text></g>
+          <g class="flow-step" data-tour="pushed"><circle cx="840" cy="415" r="10"/><text x="840" y="419">6</text></g>
 
           <!-- nodes: every text is shrunk to fit its box at runtime (flow.js), whatever fonts the system has -->
           <g class="flow-node">
@@ -266,6 +266,9 @@
             <text class="t1 small" x="980" y="410">This dashboard</text>
             <text class="t2" x="980" y="429">charts · live state</text>
           </g>
+          <!-- badges that sit on a box corner go last, so the box doesn't cover them -->
+          <g class="flow-step" data-tour="lua"><circle cx="800" cy="115" r="10"/><text x="800" y="119">3</text></g>
+          <g class="flow-step" data-tour="dashboard"><circle cx="1080" cy="385" r="10"/><text x="1080" y="389">7</text></g>
         </svg>
       </div>
 
@@ -273,17 +276,21 @@
         <div class="card">
           <h2>The request lifecycle</h2>
           <ol class="steps">
-            <li><b>Request in.</b> A client calls <code>GET /api/resource</code> with an <code>X-Client-Id</code> header. Missing
-              or unsafe ids get <code>400</code>, because the id becomes part of a Redis key.</li>
-            <li><b>One atomic check.</b> <code>RateLimitFilter</code> asks the registry for the active algorithm and runs its
-              Lua script with <code>EVALSHA</code>. Redis executes the whole script (read state, decide, write state, set a
-              TTL) without interleaving any other command. That is why 100 concurrent threads can never sneak past the limit.</li>
-            <li><b>Decision.</b> Allowed requests continue to the controller with <code>X-RateLimit-Remaining</code>. Rejected
+            <li><b>Request in.</b> A client calls <code>GET /api/resource</code> with an <code>X-Client-Id</code> header.
+              <code>RateLimitFilter</code> rejects missing or unsafe ids with <code>400</code> (the id becomes part of a Redis
+              key) and asks the registry for the active algorithm.</li>
+            <li><b>Call Redis.</b> The algorithm builds its keys and runs its Lua script with <code>EVALSHA</code>.</li>
+            <li><b>Decide, atomically, inside Redis.</b> The script reads state, decides, writes state and sets a TTL without
+              interleaving any other command. That is why 100 concurrent threads can never sneak past the limit.</li>
+            <li><b>200 or 429.</b> Allowed requests continue to the controller with <code>X-RateLimit-Remaining</code>. Rejected
               ones get <code>429</code> with <code>Retry-After</code> and never reach the controller.</li>
             <li><b>Counted.</b> Every decision increments a lock-free counter in <code>MetricsCollector</code>.</li>
-            <li><b>Pushed.</b> Once a second <code>MetricsBroadcaster</code> drains the counters and pushes them to every open
-              dashboard over Server-Sent Events. That push drives the charts and these dots.</li>
+            <li><b>Pushed.</b> Once a second <code>MetricsBroadcaster</code> drains the counters and sends them to every open
+              dashboard over Server-Sent Events.</li>
+            <li><b>Drawn.</b> The browser's <code>EventSource</code> receives each event and updates the charts and these dots.</li>
           </ol>
+          <p class="muted small">Each number matches a badge in the diagram above and a stop in the
+            <a href="#code">Code tour</a>.</p>
         </div>
         <div class="card">
           <h2>Design decisions</h2>
@@ -534,9 +541,9 @@ curl localhost:8081/api/simulator/compare/report</pre>
 
   <footer class="footer muted">Java 21 · Spring Boot 3 · Redis · Chart.js · updates over Server-Sent Events</footer>
 </div>
-<script src="algorithms.js?v=6"></script>
-<script src="flow.js?v=6"></script>
-<script src="code-tour.js?v=6"></script>
-<script src="dashboard.js?v=6"></script>
+<script src="algorithms.js?v=7"></script>
+<script src="flow.js?v=7"></script>
+<script src="code-tour.js?v=7"></script>
+<script src="dashboard.js?v=7"></script>
 </body>
 </html>

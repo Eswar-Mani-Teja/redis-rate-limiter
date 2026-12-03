@@ -165,18 +165,21 @@ same instant. That is what makes the window-edge burst reproducible.
 
 ### Where the code lives: one request, piece by piece
 
-The dashboard's **Code tour** tab shows each piece with the real code. In short:
+The dashboard's **Code tour** tab shows each piece with the real code, labelled with the box in the diagram it
+implements and where it runs. The step numbers match the badges in the **System design** diagram.
 
-| Step | What happens | Where |
-|---|---|---|
-| 1 | Spring registers the filter for `/api/resource` only | `web/WebConfig.rateLimitFilter` |
-| 1 | The filter reads `X-Client-Id`, rejects unsafe ids with `400`, and asks the active limiter | `web/RateLimitFilter.doFilterInternal` |
-| – | All five algorithms share one interface. Switching is one `AtomicReference` swap | `core/RateLimiter`, `core/RateLimiterRegistry` |
-| 2 | Each algorithm builds its keys and arguments, and the base class runs the script with `EVALSHA` | `core/algorithms/*RateLimiter.tryAcquire`, `core/AbstractLuaRateLimiter.run` |
-| 2 | **The decision.** Read state, refill or slide, decide, write state, set the TTL. All in one atomic script | `src/main/resources/scripts/*.lua` |
-| 3 | Rate-limit headers on every response. Allowed requests continue, rejected ones get `429` + `Retry-After` | `web/RateLimitFilter` (after `tryAcquire`) |
-| 4 | Each decision bumps a lock-free `LongAdder` | `metrics/MetricsCollector.recordLive` |
-| 5 | Once a second the counters are drained and pushed over SSE. The browser redraws charts and dots | `metrics/MetricsBroadcaster.publishMetrics`, `static/dashboard.js` (`EventSource`) |
+| Step | What happens | Runs in | Where |
+|---|---|---|---|
+| 1 | The filter (registered for `/api/resource` only) reads `X-Client-Id`, rejects unsafe ids with `400`, and asks the registry for the active algorithm | app | `web/WebConfig`, `web/RateLimitFilter.doFilterInternal`, `core/RateLimiterRegistry.active` |
+| 2 | The algorithm builds its keys and arguments, and the base class runs its script with `EVALSHA` | app | `core/algorithms/*RateLimiter.tryAcquire`, `core/AbstractLuaRateLimiter.run` |
+| 3 | **The decision.** Read state, refill or slide, decide, write state, set the TTL. All in one atomic script | **Redis** | `src/main/resources/scripts/*.lua` |
+| 4 | Rate-limit headers on every response. Allowed requests continue, rejected ones get `429` + `Retry-After` | app | `web/RateLimitFilter` (after `tryAcquire`) |
+| 5 | Each decision bumps a lock-free `LongAdder` | app | `metrics/MetricsCollector.recordLive` |
+| 6 | Once a second the counters are drained and pushed over SSE | app | `metrics/MetricsBroadcaster.publishMetrics`, `web/StreamController` |
+| 7 | The browser receives each event and redraws the charts and dots | browser | `static/dashboard.js` (`EventSource`) |
+
+All five algorithms implement one `RateLimiter` interface, and switching is one `AtomicReference` swap
+(`core/RateLimiterRegistry.setActive`).
 
 How each algorithm decides, in one line of its Lua script:
 
@@ -282,10 +285,11 @@ instantly.
 Lua script → `200` or `429`, with the metrics lane back to the dashboard. `http://localhost:8081/#design` links
 straight to it. Click a numbered step to jump to the code behind it.
 
-**Code tour** walks through the source in 13 short stops: first one request from filter to Lua script to `429` to
+**Code tour** walks through the source in 15 short stops: first one request from filter to Lua script to `429` to
 the dashboard, then the core of each algorithm's Lua script, then the proof (the 100-thread test, the fair
 comparison, the memory measurement). Each stop shows the real code with line numbers, highlights the lines that
-matter, and gives a "say it like this" paragraph for explaining it to someone. Deep links work too, such as
+matter, and gives a "say it like this" paragraph for explaining it to someone. Each excerpt is labelled with the
+diagram box it implements and where it runs: the Spring Boot app, inside Redis, the browser, or a test. Deep links work too, such as
 `http://localhost:8081/#code/lua`.
 
 **Compare algorithms** runs the same traffic through all five algorithms at once and produces a report: the peak
