@@ -1,0 +1,16 @@
+# Local Redis for the rate limiter: `docker compose up -d`, stop with `docker compose down`.
+# The app (DB 0) and the tests (DB 15) both connect to localhost:6379.
+services:
+  redis:
+    image: redis:8-alpine
+    container_name: rate-limiter-redis
+    ports:
+      - "6379:6379"
+    # Rate-limit state is ephemeral (every key has a TTL), so persistence is off.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped

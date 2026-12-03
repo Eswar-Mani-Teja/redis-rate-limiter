@@ -1,0 +1,46 @@
+server:
+  port: 8081   # 8080 is often taken by other local apps
+
+spring:
+  application:
+    name: redis-rate-limiter
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      database: 0
+      timeout: 2s
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true   # browsers revalidate the dashboard files every load, so UI updates show up immediately
+  threads:
+    virtual:
+      enabled: true   # Tomcat request threads and @Scheduled tasks run on virtual threads
+
+# All five algorithms are configured to the same nominal policy: 10 requests per second per client.
+ratelimiter:
+  key-prefix: rl
+  default-algorithm: TOKEN_BUCKET
+  fail-open: true            # Redis down -> let traffic through (with X-RateLimit-Status: degraded)
+  token-bucket:
+    capacity: 10
+    refill-rate-per-second: 10
+  leaking-bucket:
+    capacity: 10
+    leak-rate-per-second: 10
+  fixed-window:
+    limit: 10
+    window: 1s
+  sliding-window-log:
+    limit: 10
+    window: 1s
+    log-rejected: true       # false = only accepted requests are written to the log
+  sliding-window-counter:
+    limit: 10
+    window: 1s
+
+logging:
+  level:
+    com.portfolio.ratelimiter: INFO
