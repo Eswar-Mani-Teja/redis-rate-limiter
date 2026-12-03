@@ -1,0 +1,4 @@
+spring:
+  data:
+    redis:
+      database: 15   # never touch the app's DB 0; flushed before each test
