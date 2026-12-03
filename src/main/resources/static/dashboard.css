@@ -281,7 +281,7 @@ pre.code { white-space: pre; }
 .legend-dot.allowed { background: var(--series-7); }
 .legend-dot.rejected { background: var(--series-8); }
 .legend-dot.metric { background: var(--accent); }
-.design-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.design-actions { display: flex; gap: 8px; flex-wrap: nowrap; flex: none; }
 .preset.compact { padding: 7px 12px; }
 
 /* ---------------------------------------------------------------- memory tab */
