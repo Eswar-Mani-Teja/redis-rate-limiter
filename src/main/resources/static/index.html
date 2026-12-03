@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rate Limiter Lab — Redis</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect x=%223%22 y=%2218%22 width=%225%22 height=%2210%22 rx=%221.5%22 fill=%22%23257de0%22/%3E%3Crect x=%2210.5%22 y=%2212%22 width=%225%22 height=%2216%22 rx=%221.5%22 fill=%22%23257de0%22/%3E%3Crect x=%2218%22 y=%226%22 width=%225%22 height=%2222%22 rx=%221.5%22 fill=%22%23257de0%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="dashboard.css?v=6">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script>
+    // Surface any script failure on the page instead of leaving the dashboard stuck on "Connecting…".
+    window.addEventListener('error', function (e) {
+      var where = e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '';
+      var box = document.getElementById('page-error');
+      if (box) { box.hidden = false; box.textContent = 'The dashboard script failed: ' + (e.message || 'unknown error') + where + '. Try a hard refresh (Ctrl+F5).'; }
+      var pill = document.getElementById('connection');
+      if (pill) { pill.textContent = 'Page error'; pill.className = 'pill down'; }
+    });
+  </script>
+</head>
+<body>
+<div class="viz-root app">
+
+  <!-- ============================================================ app bar -->
+  <header class="appbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="3" y="18" width="5" height="10" rx="1.5"/><rect x="10.5" y="12" width="5" height="16" rx="1.5"/>
+        <rect x="18" y="6" width="5" height="22" rx="1.5"/><path d="M3 9h26" class="limit-line"/>
+      </svg>
+      <div>
+        <h1>Rate Limiter Lab</h1>
+        <p class="muted">Redis-backed · 5 algorithms · atomic Lua · <span id="policy">…</span></p>
+      </div>
+    </div>
+    <div class="appbar-right">
+      <label class="algo-picker">
+        <span>Active algorithm</span>
+        <select id="algorithm" aria-label="Active algorithm"></select>
+      </label>
+      <span id="connection" class="pill" role="status">Connecting…</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+    <button role="tab" class="tab-btn active" data-tab="live" aria-selected="true">Live</button>
+    <button role="tab" class="tab-btn" data-tab="design" aria-selected="false">System design</button>
+    <button role="tab" class="tab-btn" data-tab="code" aria-selected="false">Code tour</button>
+    <button role="tab" class="tab-btn" data-tab="compare" aria-selected="false">Compare algorithms</button>
+    <button role="tab" class="tab-btn" data-tab="memory" aria-selected="false">Redis memory</button>
+    <button role="tab" class="tab-btn" data-tab="guide" aria-selected="false">How to use</button>
+  </nav>
+
+  <main>
+    <p id="page-error" class="callout error-callout" role="alert" hidden></p>
+    <!-- ============================================================ LIVE -->
+    <section id="tab-live" class="tab-panel active" role="tabpanel">
+      <div id="first-run" class="callout">
+        <b>New here?</b> Pick a traffic preset below and watch the chart. The panel on the right explains the selected
+        algorithm and shows its live state in Redis. Full walkthrough in <a href="#" data-goto="guide">How to use</a>.
+        <button class="link-btn" id="dismiss-first-run" aria-label="Dismiss">✕</button>
+      </div>
+
+      <div class="layout">
+        <div class="col-main">
+          <div class="kpis">
+            <div class="kpi"><span class="kpi-label">Allowed / s</span><span class="kpi-value" id="kpi-allowed">0</span></div>
+            <div class="kpi"><span class="kpi-label">Rejected / s</span><span class="kpi-value" id="kpi-rejected">0</span></div>
+            <div class="kpi"><span class="kpi-label">Rejection rate (10 s)</span><span class="kpi-value" id="kpi-rate">–</span></div>
+            <div class="kpi"><span class="kpi-label">Simulator</span><span class="kpi-value kpi-small" id="kpi-sim">Idle</span></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Allowed vs rejected per second</h2>
+                <p class="muted">HTTP traffic on <code>GET /api/resource</code> under <b id="live-title">…</b>. Last 60 s.</p>
+              </div>
+            </div>
+            <div class="chart-box"><canvas id="live-chart" aria-label="Allowed and rejected requests per second"></canvas></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Generate traffic</h2>
+                <p class="muted">Each preset sends real HTTP requests for 30 s from 5 clients (<code>client-1</code> … <code>client-5</code>).</p>
+              </div>
+              <button type="button" id="stop" class="btn danger" disabled>■ Stop</button>
+            </div>
+            <div class="presets">
+              <button class="preset" data-preset="gentle"><b>Under the limit</b><span>8 req/s per client: nothing rejected</span></button>
+              <button class="preset" data-preset="steady"><b>Steady overload</b><span>15 req/s per client: 1.5× the limit</span></button>
+              <button class="preset" data-preset="burst"><b>Bursty clients</b><span>20 at once every 2 s</span></button>
+              <button class="preset" data-preset="edge"><b>Window-edge attack</b><span>10 just before + 10 just after a boundary</span></button>
+            </div>
+            <details class="custom">
+              <summary>Custom settings</summary>
+              <form id="sim-form" class="sim-form">
+                <input type="hidden" name="mode" value="LIVE">
+                <label>Pattern
+                  <select name="pattern">
+                    <option value="STEADY">Steady</option>
+                    <option value="BURST">Burst</option>
+                    <option value="WINDOW_EDGE_BURST">Window-edge burst</option>
+                  </select>
+                </label>
+                <label>Clients <input name="clients" type="number" min="1" max="200" placeholder="5"></label>
+                <label>Threads / client <input name="threadsPerClient" type="number" min="1" max="50" placeholder="2"></label>
+                <label>Req/s per client <input name="requestsPerSecond" type="number" min="0.1" step="0.1" placeholder="15"></label>
+                <label>Burst size <input name="burstSize" type="number" min="1" placeholder="auto"></label>
+                <label>Burst interval (ms) <input name="burstIntervalMs" type="number" min="10" placeholder="2000"></label>
+                <label>Edge offset (ms) <input name="edgeOffsetMs" type="number" min="1" placeholder="300"></label>
+                <label>Duration (s, 0 = until stopped) <input name="durationSeconds" type="number" min="0" placeholder="0"></label>
+                <div class="form-actions"><button type="submit" class="btn primary">▶ Start custom run</button></div>
+              </form>
+            </details>
+            <p id="sim-status" class="status-line">Simulator idle.</p>
+            <p id="sim-error" class="error-line" role="alert" hidden></p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Try it yourself</h2>
+                <p class="muted">Send requests as any client and see exactly what the API returns, including the 429 headers.</p>
+              </div>
+            </div>
+            <div class="tester-controls">
+              <label>Client id <input id="tester-client" value="you" maxlength="64" spellcheck="false"></label>
+              <button class="btn primary" id="send-one">Send 1 request</button>
+              <button class="btn" id="send-burst">Send 15 at once</button>
+              <button class="btn ghost" id="clear-log">Clear</button>
+            </div>
+            <div class="table-box short">
+              <table class="data" id="tester-log">
+                <thead><tr>
+                  <th>Time</th><th>Status</th><th class="num">Remaining</th><th class="num">Retry-After</th>
+                  <th class="num">Queue delay</th><th class="num">Latency</th>
+                </tr></thead>
+                <tbody><tr class="empty"><td colspan="6">No requests yet. Click “Send 15 at once” to hit the limit.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <aside class="col-side">
+          <div class="card" id="state-card">
+            <div class="card-head">
+              <div>
+                <h2>Live state in Redis</h2>
+                <p class="muted">Read-only, refreshed every 0.5 s. Inspecting never uses up a request.</p>
+              </div>
+            </div>
+            <label class="inline-field">Client
+              <input id="inspect-client" value="you" maxlength="64" spellcheck="false" list="client-suggestions">
+              <datalist id="client-suggestions">
+                <option value="you"><option value="client-1"><option value="client-2"><option value="client-3">
+              </datalist>
+            </label>
+            <div id="state-view" class="state-view" aria-live="polite"></div>
+            <p class="muted small" id="state-key"></p>
+          </div>
+
+          <div class="card" id="algo-info" aria-live="polite"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ SYSTEM DESIGN -->
+    <section id="tab-design" class="tab-panel" role="tabpanel" hidden>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>How a request flows through the system</h2>
+            <p class="muted">Live: every dot is a real request hitting <code>GET /api/resource</code> this second.
+              <span class="legend-dot allowed"></span>allowed <span class="legend-dot rejected"></span>rejected
+              <span class="legend-dot metric"></span>metrics push · <span id="flow-scale">each dot = 1 request</span>
+              · <b>click a numbered step</b> to see its code</p>
+          </div>
+          <div class="design-actions">
+            <button class="preset compact" data-preset="steady"><b>▶ Steady overload</b></button>
+            <button class="preset compact" data-preset="edge"><b>▶ Window-edge attack</b></button>
+          </div>
+        </div>
+
+        <svg id="flow-svg" class="flow-svg" viewBox="0 0 1100 470" role="img"
+             aria-label="Architecture: clients send requests to the RateLimitFilter, which runs an atomic Lua script in Redis; allowed requests reach the controller with 200 OK, rejected ones get 429. Decisions are counted and pushed to this dashboard over Server-Sent Events.">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" class="flow-arrowhead"/>
+            </marker>
+          </defs>
+
+          <!-- connectors (the same geometry the dots travel along) -->
+          <path id="path-allowed" class="flow-line" d="M180 195 L540 195 L800 195 C850 195 845 85 880 85" marker-end="url(#arrow)"/>
+          <path id="path-rejected" class="flow-line" d="M180 195 L540 195 L800 195 C850 195 845 305 880 305" marker-end="url(#arrow)"/>
+          <path id="path-metrics" class="flow-line dashed" d="M355 240 L355 415 L880 415" marker-end="url(#arrow)"/>
+
+          <!-- request dots travel under the boxes: they "enter" each component and come out the other side -->
+          <g id="flow-dots"></g>
+
+          <!-- step labels -->
+          <g class="flow-step" data-tour="filter"><circle cx="220" cy="172" r="10"/><text x="220" y="176">1</text></g>
+          <text class="flow-edge-label" x="220" y="216">HTTP GET</text>
+          <g class="flow-step" data-tour="lua"><circle cx="495" cy="172" r="10"/><text x="495" y="176">2</text></g>
+          <text class="flow-edge-label" x="495" y="216">EVALSHA</text>
+          <g class="flow-step" data-tour="response"><circle cx="842" cy="128" r="10"/><text x="842" y="132">3</text></g>
+          <g class="flow-step" data-tour="response"><circle cx="842" cy="262" r="10"/><text x="842" y="266">3</text></g>
+          <g class="flow-step" data-tour="metrics"><circle cx="355" cy="318" r="10"/><text x="355" y="322">4</text></g>
+          <g class="flow-step" data-tour="metrics"><circle cx="840" cy="415" r="10"/><text x="840" y="419">5</text></g>
+
+          <!-- nodes: every text is shrunk to fit its box at runtime (flow.js), whatever fonts the system has -->
+          <g class="flow-node">
+            <rect x="20" y="150" width="160" height="90" rx="12"/>
+            <text class="t1" x="100" y="184">Clients</text>
+            <text class="t2" x="100" y="204">simulator · tester · curl</text>
+            <text class="t2" x="100" y="223">X-Client-Id header</text>
+          </g>
+          <text id="flow-total-rate" class="flow-rate" x="100" y="264">0 req/s in</text>
+
+          <g class="flow-node">
+            <rect x="260" y="150" width="190" height="90" rx="12"/>
+            <text class="t1" x="355" y="182">RateLimitFilter</text>
+            <text class="t2" x="355" y="202">Spring Boot · :8081</text>
+            <text class="t2" x="355" y="221">client id → Redis key</text>
+          </g>
+
+          <g class="flow-node redis">
+            <rect x="540" y="115" width="260" height="160" rx="12"/>
+            <text class="t1" x="670" y="143">Redis</text>
+            <text class="t2" x="670" y="161">redis:8 in Docker · :6379</text>
+            <rect id="flow-algo-swatch" x="560" y="176" width="12" height="12" rx="3" style="fill:#257de0;stroke:none"/>
+            <text id="flow-algo-name" class="t1 left" x="580" y="187">…</text>
+            <text id="flow-script" class="t3 left" x="560" y="211">…</text>
+            <text id="flow-structure" class="t3 left" x="560" y="230">…</text>
+            <text class="t2 left" x="560" y="257">atomic: read + decide + write</text>
+          </g>
+
+          <g class="flow-node ok">
+            <rect x="880" y="40" width="200" height="90" rx="12"/>
+            <text class="t1" x="980" y="72">200 OK</text>
+            <text class="t2" x="980" y="92">ResourceController</text>
+            <text id="flow-allowed-rate" class="flow-rate strong" x="980" y="115">0 / s</text>
+          </g>
+
+          <g class="flow-node limited">
+            <rect x="880" y="260" width="200" height="90" rx="12"/>
+            <text class="t1" x="980" y="292">429 Too Many Requests</text>
+            <text class="t2" x="980" y="312">Retry-After · Remaining: 0</text>
+            <text id="flow-rejected-rate" class="flow-rate strong" x="980" y="335">0 / s</text>
+          </g>
+
+          <g class="flow-node minor">
+            <rect x="260" y="385" width="190" height="60" rx="10"/>
+            <text class="t1 small" x="355" y="410">MetricsCollector</text>
+            <text class="t2" x="355" y="429">counts every decision</text>
+          </g>
+          <g class="flow-node minor">
+            <rect x="540" y="385" width="260" height="60" rx="10"/>
+            <text class="t1 small" x="670" y="410">MetricsBroadcaster</text>
+            <text class="t2" x="670" y="429">SSE /api/stream · every 1 s</text>
+          </g>
+          <g class="flow-node minor">
+            <rect x="880" y="385" width="200" height="60" rx="10"/>
+            <text class="t1 small" x="980" y="410">This dashboard</text>
+            <text class="t2" x="980" y="429">charts · live state</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>The request lifecycle</h2>
+          <ol class="steps">
+            <li><b>Request in.</b> A client calls <code>GET /api/resource</code> with an <code>X-Client-Id</code> header. Missing
+              or unsafe ids get <code>400</code>, because the id becomes part of a Redis key.</li>
+            <li><b>One atomic check.</b> <code>RateLimitFilter</code> asks the registry for the active algorithm and runs its
+              Lua script with <code>EVALSHA</code>. Redis executes the whole script (read state, decide, write state, set a
+              TTL) without interleaving any other command. That is why 100 concurrent threads can never sneak past the limit.</li>
+            <li><b>Decision.</b> Allowed requests continue to the controller with <code>X-RateLimit-Remaining</code>. Rejected
+              ones get <code>429</code> with <code>Retry-After</code> and never reach the controller.</li>
+            <li><b>Counted.</b> Every decision increments a lock-free counter in <code>MetricsCollector</code>.</li>
+            <li><b>Pushed.</b> Once a second <code>MetricsBroadcaster</code> drains the counters and pushes them to every open
+              dashboard over Server-Sent Events. That push drives the charts and these dots.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h2>Design decisions</h2>
+          <dl class="recipes">
+            <dt>Why a Lua script per algorithm?</dt>
+            <dd>Read-decide-write as separate commands would need <code>WATCH/MULTI</code> retries or a lock. A script is
+              atomic, costs one network round trip, and is cached on the server by its SHA.</dd>
+            <dt>Why keep state in Redis, not in the app?</dt>
+            <dd>Any number of app instances share the same counters, so the limit holds across a whole fleet.</dd>
+            <dt>What if Redis is down?</dt>
+            <dd>The filter <b>fails open</b> by default: requests pass with <code>X-RateLimit-Status: degraded</code>. Set
+              <code>ratelimiter.fail-open: false</code> to return <code>503</code> instead.</dd>
+            <dt>Does state grow forever?</dt>
+            <dd>No. Every key has a TTL matching how long its state matters, so idle clients cost nothing.</dd>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ COMPARE -->
+    <section id="tab-code" class="tab-panel" role="tabpanel" hidden>
+      <div class="tour">
+        <nav class="card tour-nav" aria-label="Code tour stops">
+          <p class="muted small">Real excerpts from this project's source, each with a script for explaining it out loud.</p>
+          <div id="tour-list"><p class="muted">Loading…</p></div>
+        </nav>
+        <article class="card tour-stop" id="tour-stop" aria-live="polite"></article>
+      </div>
+    </section>
+
+    <section id="tab-compare" class="tab-panel" role="tabpanel" hidden>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Same traffic, five algorithms</h2>
+            <p class="muted">Every simulated request is checked by all five algorithms <b>at the same instant</b>, each
+              with its own keys. The question: who lets more through than the limit allows?</p>
+          </div>
+        </div>
+        <div class="compare-controls">
+          <label>Traffic pattern
+            <select id="cmp-pattern">
+              <option value="WINDOW_EDGE_BURST">Window-edge burst (the fixed window's weak spot)</option>
+              <option value="STEADY">Steady 15 req/s (1.5× the limit)</option>
+              <option value="BURST">Bursts of 20 every 2 s</option>
+            </select>
+          </label>
+          <label>Duration <select id="cmp-duration"><option value="10">10 s</option><option value="20" selected>20 s</option><option value="30">30 s</option></select></label>
+          <button class="btn primary" id="compare">▶ Run comparison</button>
+          <span id="cmp-status" class="muted"></span>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Allowed per second</h2>
+          <p class="muted">One line per algorithm. Lines above the others let more through.</p>
+          <div class="chart-box"><canvas id="cmp-rate-chart" aria-label="Allowed per second per algorithm"></canvas></div>
+        </div>
+        <div class="card">
+          <h2>Total allowed this run</h2>
+          <p class="muted">Same number of attempts for every algorithm.</p>
+          <div class="chart-box"><canvas id="cmp-total-chart" aria-label="Total allowed per algorithm"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card" id="report" hidden>
+        <h2>Report</h2>
+        <p class="muted"><b>Peak in window</b> = the most requests one client got through in any rolling window. A perfect
+          limiter stays at the limit (1.00×). Anything above is the algorithm letting extra traffic through.</p>
+        <div class="table-box">
+          <table class="data">
+            <thead><tr>
+              <th>Algorithm</th><th class="num">Allowed</th><th class="num">Rejected</th><th class="num">Allowed %</th>
+              <th>Peak in window vs limit</th><th class="num">Keys / client</th><th class="num">Bytes / client</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <details><summary>Markdown (paste into the README)</summary><pre id="report-md"></pre></details>
+      </div>
+    </section>
+
+    <!-- ============================================================ MEMORY -->
+    <section id="tab-memory" class="tab-panel" role="tabpanel" hidden>
+      <div class="card mem-status" id="mem-status">
+        <div>
+          <h2 id="mem-status-title">Waiting for the first measurement…</h2>
+          <p class="muted" id="mem-status-text">Redis memory is scanned every 2 s while this dashboard is open.</p>
+        </div>
+        <button class="btn primary" id="mem-measure">▶ Measure all five (10 s)</button>
+      </div>
+      <p id="memory-error" class="error-line" hidden></p>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Bytes per client, by algorithm</h2>
+          <p class="muted">Solid bars = in Redis right now. Faded bars = last measurement, keys since expired.</p>
+          <div class="chart-box"><canvas id="memory-chart" aria-label="Bytes per client by algorithm"></canvas></div>
+        </div>
+        <div class="card">
+          <h2>What would it cost at scale?</h2>
+          <p class="muted">Bytes per client × active clients. Uses the latest measurement for each algorithm.</p>
+          <label class="inline-field">Active clients at the same moment
+            <select id="mem-clients">
+              <option value="10000">10 thousand</option>
+              <option value="100000">100 thousand</option>
+              <option value="1000000" selected>1 million</option>
+              <option value="10000000">10 million</option>
+            </select>
+          </label>
+          <table class="data" id="mem-scale">
+            <thead><tr><th>Algorithm</th><th class="num">Bytes / client</th><th class="num">Total Redis memory</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="muted small" style="margin-top:8px">Excludes Redis's own overhead and fragmentation. The sliding log's
+            figure scales with each client's request rate, so treat it as a floor.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Memory profile per algorithm</h2>
+        <p class="muted">Measured with <code>SCAN</code> + <code>MEMORY USAGE … SAMPLES 0</code> (exact), summed over each client's keys.</p>
+        <div class="table-box">
+          <table class="data" id="mem-profile">
+            <thead><tr>
+              <th>Algorithm</th><th>What it stores per client</th><th class="num">Keys / client</th>
+              <th class="num">Bytes / client</th><th>Grows with traffic?</th><th>Measured</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>Clients in Redis right now</h2>
+          <p class="muted">Largest first. Empty when no client has sent a request in the last second or two.</p>
+          <div class="table-box">
+            <table class="data" id="memory-table">
+              <thead><tr><th>Algorithm</th><th>Client</th><th class="num">Keys</th><th class="num">Bytes</th></tr></thead>
+              <tbody><tr class="empty"><td colspan="4">Waiting for data…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>How to read this</h2>
+          <dl class="recipes">
+            <dt>Why is it empty when nothing is running?</dt>
+            <dd>Every key has a TTL of about a second or two past when its state matters. Idle clients cost
+              <b>zero</b> memory. That's by design, and it's why the tab shows the last measurement at rest.</dd>
+            <dt>Why do I only see one algorithm after a Live preset?</dt>
+            <dd>Live traffic goes through the <i>active</i> algorithm only. <i>Measure all five</i> runs a comparison, which
+              writes keys for all five algorithms at once, side by side.</dd>
+            <dt>What stands out?</dt>
+            <dd>The four counter and bucket algorithms are O(1): a fixed ~75–120 bytes per key. The <b>sliding window log</b>
+              stores one sorted-set entry per request in the window, so it costs several times more and keeps growing
+              with traffic.</dd>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ GUIDE -->
+    <section id="tab-guide" class="tab-panel guide" role="tabpanel" hidden>
+      <div class="grid-2">
+        <div class="card">
+          <h2>Quick start (2 minutes)</h2>
+          <ol class="steps">
+            <li><b>Pick an algorithm</b> from <i>Active algorithm</i> (top right). It applies immediately to every request
+              on <code>/api/resource</code>, and the reading panel on the Live tab switches to explain it.</li>
+            <li><b>Generate traffic.</b> On the Live tab click <i>Steady overload</i>. Five clients each send 15 req/s
+              against a limit of 10/s, so about a third should be rejected (red).</li>
+            <li><b>Watch the state.</b> Set <i>Live state → Client</i> to <code>client-1</code> to see that client's
+              bucket, counter or log change in real time.</li>
+            <li><b>Switch algorithms mid-run</b> and watch the chart change shape: buckets let an early burst through,
+              while the sliding log with <i>log rejected</i> blocks hammering clients almost completely.</li>
+            <li><b>Try the API yourself</b> in <i>Try it yourself</i>. <i>Send 15 at once</i> shows the 429 responses and
+              their <code>Retry-After</code>.</li>
+            <li><b>Compare all five.</b> On <i>Compare algorithms</i> run the window-edge pattern. The fixed window lets
+              through ~2× the limit, and the sliding log stays at exactly 1×.</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <h2>Experiments worth trying</h2>
+          <dl class="recipes">
+            <dt>Why is the fixed window unsafe?</dt>
+            <dd>Select <i>Fixed window</i> → preset <i>Window-edge attack</i>. Almost nothing turns red, even though every
+              client sends 20 requests within 300 ms. Switch to <i>Sliding window log</i>: half get rejected.</dd>
+            <dt>What does "burst capacity" mean?</dt>
+            <dd>Select <i>Token bucket</i>, set <i>Live state</i> to <code>you</code>, then <i>Send 15 at once</i>: about 10 succeed
+              (the full bucket), 5 get 429. Watch the gauge refill at 10 tokens/s.</dd>
+            <dt>What is queue delay?</dt>
+            <dd>Select <i>Leaking bucket</i> → <i>Send 15 at once</i>. Accepted requests show a queue delay of 0, 100,
+              200 … ms. That's when a smoothing proxy would forward each one.</dd>
+            <dt>How does the sliding counter estimate?</dt>
+            <dd>Select <i>Sliding window counter</i> → <i>Steady overload</i>, inspect <code>client-1</code>. The previous
+              window's weight falls from 1 to 0 every second, and the estimate stays near 10.</dd>
+            <dt>Does it hold under concurrency?</dt>
+            <dd>Yes. Each check is one Lua script, which Redis runs atomically. <code>ConcurrencyTest</code> fires 2,000
+              requests from 100 threads and exactly 10 get through, for every algorithm.</dd>
+          </dl>
+        </div>
+
+        <div class="card">
+          <h2>Reading the response headers</h2>
+          <table class="data">
+            <thead><tr><th>Header</th><th>Meaning</th></tr></thead>
+            <tbody>
+              <tr><td><code>X-RateLimit-Limit</code></td><td>The configured limit (capacity or requests per window)</td></tr>
+              <tr><td><code>X-RateLimit-Remaining</code></td><td>Requests still available right now (0 on a 429)</td></tr>
+              <tr><td><code>Retry-After</code></td><td>On 429: seconds to wait, rounded up (minimum 1)</td></tr>
+              <tr><td><code>X-RateLimit-Retry-After-Ms</code></td><td>The same, in exact milliseconds</td></tr>
+              <tr><td><code>X-RateLimit-Queue-Delay-Ms</code></td><td>Leaking bucket only: when this request would leave the queue</td></tr>
+              <tr><td><code>X-RateLimit-Algorithm</code></td><td>Which algorithm made the decision</td></tr>
+              <tr><td><code>X-RateLimit-Status: degraded</code></td><td>Redis was unreachable and the request was let through (fail-open)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h2>From the command line</h2>
+          <pre class="code"># one request (repeat quickly to hit the limit)
+curl -i -H "X-Client-Id: alice" localhost:8081/api/resource
+
+# switch algorithm
+curl -X PUT localhost:8081/api/algorithm \
+  -H "Content-Type: application/json" -d '{"algorithm":"SLIDING_WINDOW_LOG"}'
+
+# inspect a client's state (read-only)
+curl "localhost:8081/api/inspect?clientId=alice"
+
+# start / stop the simulator
+curl -X POST localhost:8081/api/simulator/start \
+  -H "Content-Type: application/json" -d '{"pattern":"BURST","durationSeconds":30}'
+curl -X POST localhost:8081/api/simulator/stop
+
+# five-way comparison + report
+curl -X POST localhost:8081/api/simulator/compare -d '{}' -H "Content-Type: application/json"
+curl localhost:8081/api/simulator/compare/report</pre>
+          <p class="muted">Limits are set in <code>src/main/resources/application.yml</code> under <code>ratelimiter.*</code>
+            (restart to apply).</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer muted">Java 21 · Spring Boot 3 · Redis · Chart.js · updates over Server-Sent Events</footer>
+</div>
+<script src="algorithms.js?v=6"></script>
+<script src="flow.js?v=6"></script>
+<script src="code-tour.js?v=6"></script>
+<script src="dashboard.js?v=6"></script>
+</body>
+</html>
