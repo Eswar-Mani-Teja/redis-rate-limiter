@@ -10,7 +10,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 /**
- * The dashboard's "Code tour": short excerpts of the real source, each with a plain-English explanation.
+ * The dashboard's "Code tour": short excerpts of the real source, each with a plain-English explanation of what it does.
  * {@code code-tour.json} names each excerpt by an anchor line instead of line numbers, and the code is cut
  * from the actual file at startup. So the tour can't drift from the code: if an anchor disappears,
  * startup and {@code CodeTourTest} fail.
@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 public class CodeTour {
 
     /** One stop as written in code-tour.json. */
-    record StopSpec(String id, String group, Integer step, String title, String sayIt,
+    record StopSpec(String id, String group, Integer step, String title, String explanation,
                     List<SegmentSpec> segments, List<String> points) {
     }
 
@@ -36,7 +36,7 @@ public class CodeTour {
     static final java.util.Set<String> PLACES = java.util.Set.of("app", "redis", "browser", "test");
 
     /** What the dashboard receives: real code with real line numbers. */
-    public record Stop(String id, String group, Integer step, String title, String sayIt,
+    public record Stop(String id, String group, Integer step, String title, String explanation,
                        List<Excerpt> excerpts, List<String> points) {
     }
 
@@ -58,7 +58,7 @@ public class CodeTour {
             for (SegmentSpec seg : s.segments()) {
                 excerpts.add(cut(seg));
             }
-            out.add(new Stop(s.id(), s.group(), s.step(), s.title(), s.sayIt(), List.copyOf(excerpts), s.points()));
+            out.add(new Stop(s.id(), s.group(), s.step(), s.title(), s.explanation(), List.copyOf(excerpts), s.points()));
         }
         this.stops = List.copyOf(out);
     }

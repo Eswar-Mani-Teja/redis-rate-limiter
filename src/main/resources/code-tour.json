@@ -4,22 +4,53 @@
     "group": "Follow one request",
     "step": 1,
     "title": "The request arrives at the filter",
-    "sayIt": "Rate limiting lives in a servlet filter, not in the controller. Spring registers it only for /api/resource. The filter reads X-Client-Id, rejects ids that aren't safe to put in a Redis key, then asks the registry for whichever algorithm is active. The controller never knows rate limiting exists.",
+    "explanation": "Rate limiting is done by a servlet filter that sits in front of GET /api/resource, so the controller behind it contains no rate-limiting code at all. Spring registers the filter for that one path at startup. On each request the filter reads the X-Client-Id header and rejects it with 400 if it is missing or contains characters that are unsafe in a Redis key. It then asks the registry for the algorithm currently selected and calls tryAcquire: may this client make one more request?",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/web/WebConfig.java",
-        "component": "WebConfig", "partOf": "RateLimitFilter", "runsIn": "app", "when": "once, at startup",
-        "anchor": "public FilterRegistrationBean<RateLimitFilter> rateLimitFilter(", "lines": 10, "highlight": [4, 5] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/web/RateLimitFilter.java",
-        "component": "RateLimitFilter", "partOf": "RateLimitFilter", "runsIn": "app", "when": "every request",
-        "anchor": "protected void doFilterInternal(", "lines": 13, "highlight": [2, 3, 9, 12] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/core/RateLimiterRegistry.java",
-        "component": "RateLimiterRegistry", "partOf": "RateLimitFilter", "runsIn": "app", "when": "every request",
-        "anchor": "public RateLimiter active() {", "lines": 3, "highlight": [1] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/web/WebConfig.java",
+        "component": "WebConfig",
+        "partOf": "RateLimitFilter",
+        "runsIn": "app",
+        "when": "once, at startup",
+        "anchor": "public FilterRegistrationBean<RateLimitFilter> rateLimitFilter(",
+        "lines": 10,
+        "highlight": [
+          4,
+          5
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/web/RateLimitFilter.java",
+        "component": "RateLimitFilter",
+        "partOf": "RateLimitFilter",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "protected void doFilterInternal(",
+        "lines": 13,
+        "highlight": [
+          2,
+          3,
+          9,
+          12
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/core/RateLimiterRegistry.java",
+        "component": "RateLimiterRegistry",
+        "partOf": "RateLimitFilter",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "public RateLimiter active() {",
+        "lines": 3,
+        "highlight": [
+          1
+        ]
+      }
     ],
     "points": [
       "<code>addUrlPatterns</code>: only this path is rate-limited. The dashboard and the admin APIs are not.",
       "<code>isValidClientId</code>: the id becomes part of a Redis key, so characters like <code>:</code> and <code>*</code> are refused with <code>400</code>.",
-      "<code>registry.active()</code> returns the algorithm picked in the dropdown. <code>tryAcquire</code> is the single question: may this client go?"
+      "<code>registry.active()</code> returns whichever algorithm is selected in the Active algorithm dropdown."
     ]
   },
   {
@@ -27,14 +58,34 @@
     "group": "Follow one request",
     "step": 2,
     "title": "Building the Redis call (EVALSHA)",
-    "sayIt": "Each algorithm class only knows two things: which Redis keys it needs and which arguments its Lua script takes. A shared base class does the rest. It loads the script once and runs it with EVALSHA, so Redis gets a hash instead of the whole script. Then it turns the reply into a result object. This is the arrow from the filter to Redis in the diagram.",
+    "explanation": "Each algorithm class decides which Redis keys it needs and which arguments its Lua script takes. Here the token bucket passes one key (the client's bucket) plus its capacity, refill rate and the current time. The shared base class does the rest: it loads the script once at startup, runs it with EVALSHA (Redis receives the script's hash, not its text) and turns the reply into a RateLimitResult. This is the arrow from RateLimitFilter to Redis in the diagram.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/core/algorithms/TokenBucketRateLimiter.java",
-        "component": "TokenBucketRateLimiter", "partOf": "arrow: RateLimitFilter → Redis", "runsIn": "app", "when": "every request",
-        "anchor": "public RateLimitResult tryAcquire(String clientId, long nowMillis) {", "lines": 3, "highlight": [1] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/core/AbstractLuaRateLimiter.java",
-        "component": "AbstractLuaRateLimiter", "partOf": "arrow: RateLimitFilter → Redis", "runsIn": "app", "when": "every request",
-        "anchor": "/** {@code <prefix>:<algorithm-slug>:<clientId>} */", "lines": 17, "highlight": [2, 9, 14] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/core/algorithms/TokenBucketRateLimiter.java",
+        "component": "TokenBucketRateLimiter",
+        "partOf": "arrow: RateLimitFilter → Redis",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "public RateLimitResult tryAcquire(String clientId, long nowMillis) {",
+        "lines": 3,
+        "highlight": [
+          1
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/core/AbstractLuaRateLimiter.java",
+        "component": "AbstractLuaRateLimiter",
+        "partOf": "arrow: RateLimitFilter → Redis",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "/** {@code <prefix>:<algorithm-slug>:<clientId>} */",
+        "lines": 17,
+        "highlight": [
+          2,
+          9,
+          14
+        ]
+      }
     ],
     "points": [
       "Keys look like <code>rl:token-bucket:alice</code>: one small key per client per algorithm.",
@@ -47,11 +98,26 @@
     "group": "Follow one request",
     "step": 3,
     "title": "The decision, atomically, inside Redis",
-    "sayIt": "This is the heart of it, and it's the only code that runs inside Redis rather than in the app. Read the state, decide, and write the new state all happen in one Lua script, and Redis runs a script without interleaving any other command. So two requests for the same client can never both read '1 token left'. That's what makes the limit hold under 100 concurrent threads, or across many app servers.",
+    "explanation": "This script is the decision itself, and it is the only code in the request path that runs inside Redis rather than in the app. It reads the client's bucket, adds the tokens that have refilled since the last request, takes one token if there is one, and writes the bucket back, all in one script. Redis never runs another command in the middle of a script, so two simultaneous requests can never both see \"one token left\". That is what keeps the limit exact under heavy concurrency or with several app servers sharing one Redis.",
     "segments": [
-      { "file": "src/main/resources/scripts/token_bucket.lua",
-        "component": "token_bucket.lua", "partOf": "Redis", "runsIn": "redis", "when": "every request, atomically",
-        "anchor": "local state = redis.call('HMGET', key, 'tokens', 'ts')", "lines": 27, "highlight": [0, 11, 16, 17, 23, 25, 26] }
+      {
+        "file": "src/main/resources/scripts/token_bucket.lua",
+        "component": "token_bucket.lua",
+        "partOf": "Redis",
+        "runsIn": "redis",
+        "when": "every request, atomically",
+        "anchor": "local state = redis.call('HMGET', key, 'tokens', 'ts')",
+        "lines": 27,
+        "highlight": [
+          0,
+          11,
+          16,
+          17,
+          23,
+          25,
+          26
+        ]
+      }
     ],
     "points": [
       "<b>Lazy refill:</b> nothing ticks in the background. Tokens are topped up from the elapsed time whenever a request arrives.",
@@ -65,11 +131,23 @@
     "group": "Follow one request",
     "step": 4,
     "title": "200 OK or 429 Too Many Requests",
-    "sayIt": "Back in the filter, in the app: every response gets rate-limit headers so clients can pace themselves. If allowed, the request continues to the real controller. If not, the filter answers 429 itself with Retry-After, and the controller never runs.",
+    "explanation": "Back in the filter, the result is turned into an HTTP response. Every response carries X-RateLimit-Limit and X-RateLimit-Remaining so clients can pace themselves. An allowed request continues down the filter chain to ResourceController, the 200 OK box. A rejected one is answered here with 429 Too Many Requests and a Retry-After header, and never reaches the controller.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/web/RateLimitFilter.java",
-        "component": "RateLimitFilter", "partOf": "200 OK / 429 Too Many Requests", "runsIn": "app", "when": "every request",
-        "anchor": "metrics.recordLive(result.allowed());", "lines": 18, "highlight": [3, 9, 13, 15] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/web/RateLimitFilter.java",
+        "component": "RateLimitFilter",
+        "partOf": "200 OK / 429 Too Many Requests",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "metrics.recordLive(result.allowed());",
+        "lines": 18,
+        "highlight": [
+          3,
+          9,
+          13,
+          15
+        ]
+      }
     ],
     "points": [
       "<code>chain.doFilter</code> = let the request through to <code>ResourceController</code> (the 200 OK box).",
@@ -82,17 +160,44 @@
     "group": "Follow one request",
     "step": 5,
     "title": "Counting every decision",
-    "sayIt": "The first line of the previous excerpt hands each decision to MetricsCollector, which just bumps a counter. It uses LongAdder rather than a lock, so thousands of request threads can count at once without waiting on each other. Once a second the counters are read and reset in one go.",
+    "explanation": "Before responding, the filter hands every decision to MetricsCollector, which increments an \"allowed\" or a \"rejected\" counter. The counters are LongAdders rather than locked variables, so thousands of request threads can count at the same moment without waiting for each other. Once a second the counters are read and reset in a single step, which turns them into a per-second rate.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/web/RateLimitFilter.java",
-        "component": "RateLimitFilter", "partOf": "dashed line: RateLimitFilter → MetricsCollector", "runsIn": "app", "when": "every request",
-        "anchor": "metrics.recordLive(result.allowed());", "lines": 1, "highlight": [0] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/metrics/MetricsCollector.java",
-        "component": "MetricsCollector", "partOf": "MetricsCollector", "runsIn": "app", "when": "every request",
-        "anchor": "public void recordLive(boolean allowed) {", "lines": 3, "highlight": [1] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/metrics/MetricsCollector.java",
-        "component": "MetricsCollector", "partOf": "MetricsCollector", "runsIn": "app", "when": "once a second",
-        "anchor": "public SecondSnapshot drainSecond() {", "lines": 5, "highlight": [3] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/web/RateLimitFilter.java",
+        "component": "RateLimitFilter",
+        "partOf": "dashed line: RateLimitFilter → MetricsCollector",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "metrics.recordLive(result.allowed());",
+        "lines": 1,
+        "highlight": [
+          0
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/metrics/MetricsCollector.java",
+        "component": "MetricsCollector",
+        "partOf": "MetricsCollector",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "public void recordLive(boolean allowed) {",
+        "lines": 3,
+        "highlight": [
+          1
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/metrics/MetricsCollector.java",
+        "component": "MetricsCollector",
+        "partOf": "MetricsCollector",
+        "runsIn": "app",
+        "when": "once a second",
+        "anchor": "public SecondSnapshot drainSecond() {",
+        "lines": 5,
+        "highlight": [
+          3
+        ]
+      }
     ],
     "points": [
       "<code>sumThenReset</code> reads one second's worth of counts and starts the next second from zero.",
@@ -104,14 +209,35 @@
     "group": "Follow one request",
     "step": 6,
     "title": "Pushing the numbers to every open dashboard",
-    "sayIt": "A scheduled job runs once a second, drains the counters and sends them to every connected browser over Server-Sent Events. SSE is a plain HTTP response that never ends: the browser opens /api/stream once and the server keeps writing events into it.",
+    "explanation": "A scheduled job runs once a second, collects that second's counts and sends them to every browser that has the dashboard open. The transport is Server-Sent Events: the browser opens /api/stream once and the server keeps the response open, writing a new event into it each second. Nothing here is on the request path, so a slow browser can't slow down rate limiting.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/web/StreamController.java",
-        "component": "StreamController", "partOf": "MetricsBroadcaster", "runsIn": "app", "when": "once per open browser tab",
-        "anchor": "@GetMapping(path = \"/api/stream\"", "lines": 4, "highlight": [0, 2] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/metrics/MetricsBroadcaster.java",
-        "component": "MetricsBroadcaster", "partOf": "MetricsBroadcaster", "runsIn": "app", "when": "once a second",
-        "anchor": "@Scheduled(fixedRate = 1000)", "lines": 10, "highlight": [0, 3, 7] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/web/StreamController.java",
+        "component": "StreamController",
+        "partOf": "MetricsBroadcaster",
+        "runsIn": "app",
+        "when": "once per open browser tab",
+        "anchor": "@GetMapping(path = \"/api/stream\"",
+        "lines": 4,
+        "highlight": [
+          0,
+          2
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/metrics/MetricsBroadcaster.java",
+        "component": "MetricsBroadcaster",
+        "partOf": "MetricsBroadcaster",
+        "runsIn": "app",
+        "when": "once a second",
+        "anchor": "@Scheduled(fixedRate = 1000)",
+        "lines": 10,
+        "highlight": [
+          0,
+          3,
+          7
+        ]
+      }
     ],
     "points": [
       "SSE instead of WebSockets: the data only flows server → browser, and SSE reconnects by itself.",
@@ -123,31 +249,62 @@
     "group": "Follow one request",
     "step": 7,
     "title": "The browser draws it",
-    "sayIt": "The last piece runs in your browser, not on the server. EventSource keeps the /api/stream connection open, and each 'metrics' event updates the chart, the headline numbers and the dots in the System design diagram. If the connection drops, it reconnects by itself.",
+    "explanation": "This part runs in the browser. EventSource keeps the /api/stream connection open and reconnects by itself if it drops. Each \"metrics\" event adds a bar to the live chart, updates the headline numbers and starts one moving dot per real request in the System design diagram.",
     "segments": [
-      { "file": "src/main/resources/static/dashboard.js",
-        "component": "dashboard.js", "partOf": "This dashboard", "runsIn": "browser", "when": "on every SSE event (once a second)",
-        "anchor": "const source = new EventSource('/api/stream');", "lines": 9, "highlight": [0, 4, 7, 8] }
+      {
+        "file": "src/main/resources/static/dashboard.js",
+        "component": "dashboard.js",
+        "partOf": "This dashboard",
+        "runsIn": "browser",
+        "when": "on every SSE event (once a second)",
+        "anchor": "const source = new EventSource('/api/stream');",
+        "lines": 9,
+        "highlight": [
+          0,
+          4,
+          7,
+          8
+        ]
+      }
     ],
     "points": [
-      "<code>flow.onMetrics(m)</code> spawns one dot per real request from that second in the System design tab."
+      "<code>JSON.parse(e.data)</code> turns each event back into the same metrics object the server sent: allowed and rejected counts for the last second."
     ]
   },
   {
     "id": "interface",
     "group": "The five algorithms",
     "title": "One interface, five swappable algorithms",
-    "sayIt": "All five algorithms implement the same small interface, so the filter doesn't care which one runs. They live in a registry, and switching algorithms at runtime is just swapping one atomic reference. No restart, no lock, and in-flight requests finish on whichever limiter they started with.",
+    "explanation": "All five algorithms implement the same small RateLimiter interface, so the filter never needs to know which one is running. The registry holds one instance of each, and switching algorithm from the dropdown (PUT /api/algorithm) swaps a single atomic reference: no restart and no lock, and requests already in progress finish with the limiter they started with. The second tryAcquire takes an explicit time, which lets the tests use a controllable clock and lets the comparison feed all five algorithms the exact same instant.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/core/RateLimiter.java",
-        "component": "RateLimiter", "partOf": "the algorithm named in the Redis box", "runsIn": "app", "when": "every request",
-        "anchor": "public interface RateLimiter {", "lines": 15, "highlight": [8, 14] },
-      { "file": "src/main/java/com/portfolio/ratelimiter/core/RateLimiterRegistry.java",
-        "component": "RateLimiterRegistry", "partOf": "the Active algorithm dropdown", "runsIn": "app", "when": "when you switch algorithm",
-        "anchor": "public void setActive(Algorithm algorithm) {", "lines": 3, "highlight": [1] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/core/RateLimiter.java",
+        "component": "RateLimiter",
+        "partOf": "the algorithm named in the Redis box",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "public interface RateLimiter {",
+        "lines": 15,
+        "highlight": [
+          8,
+          14
+        ]
+      },
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/core/RateLimiterRegistry.java",
+        "component": "RateLimiterRegistry",
+        "partOf": "the Active algorithm dropdown",
+        "runsIn": "app",
+        "when": "when you switch algorithm",
+        "anchor": "public void setActive(Algorithm algorithm) {",
+        "lines": 3,
+        "highlight": [
+          1
+        ]
+      }
     ],
     "points": [
-      "<code>tryAcquire(clientId, nowMillis)</code> takes an explicit time. Tests use a manual clock, and the comparison simulator gives all five algorithms the exact same instant.",
+      "Every algorithm returns the same <code>RateLimitResult</code> (allowed, remaining, retry-after, queue delay), so the filter handles all five identically.",
       "<code>PUT /api/algorithm</code> (the dropdown) calls <code>setActive</code>, which is one <code>AtomicReference.set</code>."
     ]
   },
@@ -155,14 +312,26 @@
     "id": "leaking-bucket",
     "group": "The five algorithms",
     "title": "Leaking bucket: a queue that drains steadily",
-    "sayIt": "Same shape as the token bucket, inverted: the 'water level' is how many requests are queued. It leaks at a constant rate. A new request is accepted if there's room, and it's told how long it would wait in the queue. That queue delay is what shapes traffic into a smooth stream.",
+    "explanation": "The leaking bucket works like the token bucket turned upside down. Its \"water level\" is the number of requests queued for this client, and the level drains at a constant rate. A request is accepted if there is room for one more, and the script also returns how long that request would wait in the queue (level ÷ leak rate). A caller that waits that long before proceeding produces a perfectly smooth stream of traffic.",
     "segments": [
-      { "file": "src/main/resources/scripts/leaking_bucket.lua",
-        "component": "leaking_bucket.lua", "partOf": "Redis", "runsIn": "redis", "when": "every request, atomically",
-        "anchor": "local elapsed = math.max(0, now - ts)", "lines": 15, "highlight": [1, 7, 9, 13] }
+      {
+        "file": "src/main/resources/scripts/leaking_bucket.lua",
+        "component": "leaking_bucket.lua",
+        "partOf": "Redis",
+        "runsIn": "redis",
+        "when": "every request, atomically",
+        "anchor": "local elapsed = math.max(0, now - ts)",
+        "lines": 15,
+        "highlight": [
+          1,
+          7,
+          9,
+          13
+        ]
+      }
     ],
     "points": [
-      "<code>delay = level / leak</code>: the number of requests ahead of you divided by the drain rate.",
+      "<code>delay = level / leak</code>: the number of requests queued ahead of this one, divided by the drain rate.",
       "With the same numbers it admits exactly what the token bucket admits. The difference is the shaping hint."
     ]
   },
@@ -170,14 +339,35 @@
     "id": "fixed-window",
     "group": "The five algorithms",
     "title": "Fixed window: one counter per clock-aligned window",
-    "sayIt": "Time is cut into whole seconds. The app works out which window we're in and puts that number in the key, and the script inside Redis increments that window's counter until it hits the limit. Simple and cheap, but a client can send the full limit just before a boundary and again just after it: 2× in a few milliseconds.",
+    "explanation": "The fixed window divides time into whole seconds. The Java side works out which window \"now\" falls in and puts that window number into the key, so each window gets its own counter. The script inside Redis increments that counter until it reaches the limit, and when the window ends its key simply expires. It is the cheapest algorithm, but a client can use the full limit just before a boundary and again just after it, getting twice the limit through in a few milliseconds.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/core/algorithms/FixedWindowRateLimiter.java",
-        "component": "FixedWindowRateLimiter", "partOf": "arrow: RateLimitFilter → Redis", "runsIn": "app", "when": "every request",
-        "anchor": "long windowIndex = Math.floorDiv(nowMillis, windowMs);", "lines": 5, "highlight": [0, 2] },
-      { "file": "src/main/resources/scripts/fixed_window.lua",
-        "component": "fixed_window.lua", "partOf": "Redis", "runsIn": "redis", "when": "every request, atomically",
-        "anchor": "local count = tonumber(redis.call('GET', key) or '0')", "lines": 9, "highlight": [1, 2, 4] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/core/algorithms/FixedWindowRateLimiter.java",
+        "component": "FixedWindowRateLimiter",
+        "partOf": "arrow: RateLimitFilter → Redis",
+        "runsIn": "app",
+        "when": "every request",
+        "anchor": "long windowIndex = Math.floorDiv(nowMillis, windowMs);",
+        "lines": 5,
+        "highlight": [
+          0,
+          2
+        ]
+      },
+      {
+        "file": "src/main/resources/scripts/fixed_window.lua",
+        "component": "fixed_window.lua",
+        "partOf": "Redis",
+        "runsIn": "redis",
+        "when": "every request, atomically",
+        "anchor": "local count = tonumber(redis.call('GET', key) or '0')",
+        "lines": 9,
+        "highlight": [
+          1,
+          2,
+          4
+        ]
+      }
     ],
     "points": [
       "A new window means a new key, so the reset is free: the old key just expires.",
@@ -188,11 +378,23 @@
     "id": "sliding-log",
     "group": "The five algorithms",
     "title": "Sliding window log: remember every request",
-    "sayIt": "A sorted set per client, scored by timestamp. On each request, drop everything older than one window, count what's left, and allow if under the limit. It's exact: never more than the limit in any rolling second. But memory grows with every request it remembers.",
+    "explanation": "The sliding window log keeps a sorted set of request timestamps for each client. On every request the script removes entries older than one window, counts what remains and allows the request if the count is below the limit. This makes it exact: no rolling one-second span ever contains more than the limit. The cost is memory, which grows with the number of requests remembered, and with log-rejected enabled, rejected attempts are recorded too.",
     "segments": [
-      { "file": "src/main/resources/scripts/sliding_window_log.lua",
-        "component": "sliding_window_log.lua", "partOf": "Redis", "runsIn": "redis", "when": "every request, atomically",
-        "anchor": "redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)", "lines": 15, "highlight": [0, 1, 5, 11] }
+      {
+        "file": "src/main/resources/scripts/sliding_window_log.lua",
+        "component": "sliding_window_log.lua",
+        "partOf": "Redis",
+        "runsIn": "redis",
+        "when": "every request, atomically",
+        "anchor": "redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)",
+        "lines": 15,
+        "highlight": [
+          0,
+          1,
+          5,
+          11
+        ]
+      }
     ],
     "points": [
       "<code>ZREMRANGEBYSCORE</code> + <code>ZCARD</code> + <code>ZADD</code>: three commands that would race without Lua.",
@@ -203,58 +405,110 @@
     "id": "sliding-counter",
     "group": "The five algorithms",
     "title": "Sliding window counter: near-exact from two numbers",
-    "sayIt": "Keep this window's and last window's counts. Assume last window's requests were spread evenly, so count only the fraction of them still inside the sliding window ending now. Estimate = previous × overlap + current. You get almost the sliding log's accuracy for the fixed window's memory.",
+    "explanation": "The sliding window counter approximates the sliding log using just two counters per client: this window's and the previous window's. It assumes last window's requests were spread evenly and counts only the share of them that still falls inside the one-second span ending now: estimate = previous × overlap + current. The result is close to the sliding log's accuracy (1.10× the limit at worst in the measurements) at the fixed window's memory cost.",
     "segments": [
-      { "file": "src/main/resources/scripts/sliding_window_counter.lua",
-        "component": "sliding_window_counter.lua", "partOf": "Redis", "runsIn": "redis", "when": "every request, atomically",
-        "anchor": "local curr = tonumber(redis.call('GET', KEYS[1]) or '0')", "lines": 13, "highlight": [2, 3, 5] }
+      {
+        "file": "src/main/resources/scripts/sliding_window_counter.lua",
+        "component": "sliding_window_counter.lua",
+        "partOf": "Redis",
+        "runsIn": "redis",
+        "when": "every request, atomically",
+        "anchor": "local curr = tonumber(redis.call('GET', KEYS[1]) or '0')",
+        "lines": 13,
+        "highlight": [
+          2,
+          3,
+          5
+        ]
+      }
     ],
     "points": [
       "<code>weight</code> goes from 1 to 0 as the current window progresses.",
-      "Measured: 1.10× the limit in the worst window-edge attack, versus 2.00× for the fixed window."
+      "<code>estimate + 1 &lt;= limit</code>: a request is allowed only if counting it still keeps the estimate within the limit."
     ]
   },
   {
     "id": "concurrency-test",
     "group": "How we know it works",
     "title": "Proof: 100 threads, 2,000 requests, exactly 10 allowed",
-    "sayIt": "This test is the claim 'the Lua script is atomic' made concrete. The test takes the place of the clients: a hundred threads wait on a starting gate, then all fire at the same client at once, straight at the limiter and a real Redis. For every one of the five algorithms, exactly the limit gets through. Not one more.",
+    "explanation": "This test checks the claim that each Lua script is atomic. One hundred threads, standing in for clients, wait at a starting gate and are released together, each sending 20 requests for the same client: 2,000 requests in a burst, against a real Redis rather than a mock. For every one of the five algorithms exactly 10 are allowed, the limit, and not one more.",
     "segments": [
-      { "file": "src/test/java/com/portfolio/ratelimiter/core/ConcurrencyTest.java",
-        "component": "ConcurrencyTest", "partOf": "stands in for Clients (100 threads)", "runsIn": "test", "when": "mvn test",
-        "anchor": "try (ExecutorService pool = Executors.newFixedThreadPool(THREADS)) {", "lines": 18, "highlight": [5, 7, 16, 17] },
-      { "file": "src/test/java/com/portfolio/ratelimiter/core/ConcurrencyTest.java",
-        "component": "ConcurrencyTest", "partOf": "stands in for Clients (100 threads)", "runsIn": "test", "when": "mvn test",
-        "anchor": "assertThat(allowed.get()).isEqualTo((int) LIMIT);", "lines": 2, "highlight": [0] }
+      {
+        "file": "src/test/java/com/portfolio/ratelimiter/core/ConcurrencyTest.java",
+        "component": "ConcurrencyTest",
+        "partOf": "stands in for Clients (100 threads)",
+        "runsIn": "test",
+        "when": "mvn test",
+        "anchor": "try (ExecutorService pool = Executors.newFixedThreadPool(THREADS)) {",
+        "lines": 18,
+        "highlight": [
+          5,
+          7,
+          16,
+          17
+        ]
+      },
+      {
+        "file": "src/test/java/com/portfolio/ratelimiter/core/ConcurrencyTest.java",
+        "component": "ConcurrencyTest",
+        "partOf": "stands in for Clients (100 threads)",
+        "runsIn": "test",
+        "when": "mvn test",
+        "anchor": "assertThat(allowed.get()).isEqualTo((int) LIMIT);",
+        "lines": 2,
+        "highlight": [
+          0
+        ]
+      }
     ],
     "points": [
       "The <code>CountDownLatch</code> 'go' gate makes the threads start together, which maximises contention.",
-      "Runs against a real Redis (database 15, flushed before each test), not a mock."
+      "The test uses a one-hour window, so no refill or window change can legitimately let extra requests through while it runs. Only atomicity is being tested."
     ]
   },
   {
     "id": "fair-comparison",
     "group": "How we know it works",
     "title": "A fair comparison: same request, same instant, all five",
-    "sayIt": "To compare algorithms honestly, the simulator plays the clients and sends each request through all five limiters with one shared timestamp, each with its own keys. Every algorithm sees an identical timeline, so differences in what they let through are down to the algorithm alone.",
+    "explanation": "The comparison mode of the simulator acts as the client. Each simulated request is checked against all five algorithms with one shared timestamp, and each algorithm keeps its own keys. Because every algorithm sees an identical timeline, any difference in what they let through comes from the algorithm alone. The recorder then finds the most requests allowed in any rolling window, which is where figures like \"2.00× vs 1.00×\" come from.",
     "segments": [
-      { "file": "src/main/java/com/portfolio/ratelimiter/simulator/ComparisonSink.java",
-        "component": "ComparisonSink", "partOf": "Clients (simulator, comparison mode)", "runsIn": "app", "when": "every simulated request",
-        "anchor": "public void send(String clientId) {", "lines": 11, "highlight": [1, 4, 7] }
+      {
+        "file": "src/main/java/com/portfolio/ratelimiter/simulator/ComparisonSink.java",
+        "component": "ComparisonSink",
+        "partOf": "Clients (simulator, comparison mode)",
+        "runsIn": "app",
+        "when": "every simulated request",
+        "anchor": "public void send(String clientId) {",
+        "lines": 11,
+        "highlight": [
+          1,
+          4,
+          7
+        ]
+      }
     ],
     "points": [
-      "The recorder then finds the most requests let through in any rolling window. That's where '2.00× vs 1.00×' comes from."
+      "<code>tryAcquire(id, now)</code> is the variant of the interface that takes an explicit time, so the same <code>now</code> reaches all five algorithms."
     ]
   },
   {
     "id": "memory",
     "group": "How we know it works",
     "title": "Measuring memory per client",
-    "sayIt": "The memory numbers are measured, not estimated. The app SCANs for rate-limiter keys and asks Redis for MEMORY USAGE of each, in batches, inside one small Lua script per batch. SAMPLES 0 makes Redis inspect every element, so the sliding log's sorted sets are counted exactly.",
+    "explanation": "The memory figures on the Redis memory tab are measured, not estimated. Every 2 seconds the app SCANs for rate-limiter keys and runs this script on them in batches, asking Redis for MEMORY USAGE of each key. SAMPLES 0 tells Redis to inspect every element, so sorted sets such as the sliding log are measured exactly rather than sampled.",
     "segments": [
-      { "file": "src/main/resources/scripts/memory_usage.lua",
-        "component": "memory_usage.lua", "partOf": "Redis (feeds the Redis memory tab)", "runsIn": "redis", "when": "every 2 s while a dashboard is open",
-        "anchor": "local out = {}", "lines": 5, "highlight": [2] }
+      {
+        "file": "src/main/resources/scripts/memory_usage.lua",
+        "component": "memory_usage.lua",
+        "partOf": "Redis (feeds the Redis memory tab)",
+        "runsIn": "redis",
+        "when": "every 2 s while a dashboard is open",
+        "anchor": "local out = {}",
+        "lines": 5,
+        "highlight": [
+          2
+        ]
+      }
     ],
     "points": [
       "SCAN, never KEYS: it doesn't block Redis however many keys there are."

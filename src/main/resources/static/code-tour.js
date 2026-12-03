@@ -1,6 +1,6 @@
 /*
  * Code tour tab: real excerpts of this project's source (served by GET /api/code-tour, cut from the actual files),
- * each with a "say it like this" script. Exposes window.CodeTour = { show(stopId) }.
+ * each with a plain-English explanation of what it does. Exposes window.CodeTour = { show(stopId) }.
  */
 (() => {
   'use strict';
@@ -100,10 +100,10 @@
           <a class="btn primary" ${next ? `href="#code/${next.id}"` : 'aria-disabled="true"'}>Next →</a>
         </div>
       </header>
-      <blockquote class="say-it"><b>Say it like this</b><br>${esc(s.sayIt)}</blockquote>
+      <p class="say-it">${esc(s.explanation)}</p>
       ${s.excerpts.map(excerptHtml).join('')}
-      ${s.points && s.points.length ? `<h3>What to point at</h3><ul class="tour-points">${s.points.map((p) => `<li>${p}</li>`).join('')}</ul>` : ''}
-      <p class="muted small">Highlighted lines are the ones the explanation refers to. The code is cut from the real files when the
+      ${s.points && s.points.length ? `<h3>Key lines</h3><ul class="tour-points">${s.points.map((p) => `<li>${p}</li>`).join('')}</ul>` : ''}
+      <p class="muted small">Highlighted lines are the ones described above. The code is cut from the real source files when the
         app starts, so it always matches the source.</p>`;
     list.querySelectorAll('[data-stop]').forEach((a) => a.classList.toggle('active', a.dataset.stop === s.id));
   }

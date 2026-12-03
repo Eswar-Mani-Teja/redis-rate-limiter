@@ -16,7 +16,7 @@ Memurai, or the bundled `compose.yaml`.
   live Redis state for the selected algorithm, an animated system-design diagram, a five-way algorithm comparison,
   and Redis memory per client from `MEMORY USAGE`.
 - **Code tour**: a dashboard tab that walks through the real source in short excerpts, each with a plain-English
-  "say it like this" explanation. Useful for presenting the project.
+  explanation of what that code does, which part of the system it belongs to, and where it runs.
 
 | Live traffic | Animated system design |
 |---|---|
@@ -288,8 +288,8 @@ straight to it. Click a numbered step to jump to the code behind it.
 **Code tour** walks through the source in 15 short stops: first one request from filter to Lua script to `429` to
 the dashboard, then the core of each algorithm's Lua script, then the proof (the 100-thread test, the fair
 comparison, the memory measurement). Each stop shows the real code with line numbers, highlights the lines that
-matter, and gives a "say it like this" paragraph for explaining it to someone. Each excerpt is labelled with the
-diagram box it implements and where it runs: the Spring Boot app, inside Redis, the browser, or a test. Deep links work too, such as
+matter, and explains in plain English what the code does. Each excerpt is labelled with the diagram box it
+implements and where it runs: the Spring Boot app, inside Redis, the browser, or a test. Deep links work too, such as
 `http://localhost:8081/#code/lua`.
 
 **Compare algorithms** runs the same traffic through all five algorithms at once and produces a report: the peak
